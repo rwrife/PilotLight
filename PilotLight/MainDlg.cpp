@@ -537,9 +537,46 @@ bool CMainDlg::AddPendingAttachmentFromPath(const std::wstring& filePath, bool s
     FileAttachment attachment;
     attachment.filename = filePath.substr(filePath.find_last_of(L"\\") + 1);
     attachment.mimeType = FileUtils::GetMimeType(filePath);
-    attachment.base64Data = FileUtils::EncodeBase64(fileData);
     attachment.originalSize = fileData.size();
 
+    if (FileUtils::IsTextFile(filePath)) {
+        if (fileData.size() > FileUtils::MaxTextFileBytes) {
+            if (showErrorDialog) {
+                AfxMessageBox(L"Text and source files must be 1 MB or smaller.");
+            }
+            return false;
+        }
+
+        size_t conversationTextBytes = 0;
+        for (const auto& message : m_chatEngine->GetHistory().GetMessages()) {
+            for (const auto& existing : message.attachments) {
+                if (FileUtils::IsTextFile(existing.filename)) {
+                    conversationTextBytes += existing.originalSize;
+                }
+            }
+        }
+        for (const auto& pending : m_pendingAttachments) {
+            if (FileUtils::IsTextFile(pending.filename)) {
+                conversationTextBytes += pending.originalSize;
+            }
+        }
+        if (conversationTextBytes > FileUtils::MaxTextAttachmentsBytes ||
+            fileData.size() > FileUtils::MaxTextAttachmentsBytes - conversationTextBytes) {
+            if (showErrorDialog) {
+                AfxMessageBox(L"Text and source file attachments cannot exceed 4 MB in a conversation.");
+            }
+            return false;
+        }
+
+        if (!FileUtils::DecodeTextFileContent(fileData, attachment.textContent)) {
+            if (showErrorDialog) {
+                AfxMessageBox(L"Text and source files must use valid UTF-8 encoding.");
+            }
+            return false;
+        }
+    }
+
+    attachment.base64Data = FileUtils::EncodeBase64(fileData);
     m_pendingAttachments.push_back(attachment);
     m_attachmentList.AddString(attachment.filename.c_str());
     return true;

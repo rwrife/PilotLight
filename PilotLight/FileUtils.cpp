@@ -160,12 +160,16 @@ bool ValidateFileSize(const std::wstring& path, size_t maxBytes)
 
 bool ValidateFileType(const std::wstring& filename)
 {
+    if (IsTextFile(filename)) {
+        return true;
+    }
+
     std::wstring ext = PathFindExtension(filename.c_str());
     std::transform(ext.begin(), ext.end(), ext.begin(), ::towlower);
     
     const wchar_t* allowedExts[] = {
         L".png", L".jpg", L".jpeg", L".gif", L".bmp",
-        L".pdf", L".txt", L".doc", L".docx"
+        L".pdf", L".doc", L".docx"
     };
     
     for (const wchar_t* allowed : allowedExts) {
@@ -173,6 +177,64 @@ bool ValidateFileType(const std::wstring& filename)
     }
     
     return false;
+}
+
+bool IsTextFile(const std::wstring& filename)
+{
+    std::wstring ext = PathFindExtension(filename.c_str());
+    std::transform(ext.begin(), ext.end(), ext.begin(), ::towlower);
+
+    const wchar_t* textExts[] = {
+        L".txt", L".md", L".markdown", L".c", L".h", L".cc", L".cpp", L".cxx",
+        L".hpp", L".hxx", L".cs", L".go", L".rs", L".py", L".js", L".jsx",
+        L".ts", L".tsx", L".java", L".json", L".xml", L".yaml", L".yml",
+        L".toml", L".ini", L".cfg", L".html", L".htm", L".css", L".sql",
+        L".sh", L".bat", L".ps1", L".log", L".csv"
+    };
+
+    for (const wchar_t* textExt : textExts) {
+        if (ext == textExt) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool DecodeTextFileContent(const std::vector<BYTE>& data, std::wstring& content)
+{
+    content.clear();
+    if (data.size() > MaxTextFileBytes) {
+        return false;
+    }
+
+    size_t offset = 0;
+    if (data.size() >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF) {
+        offset = 3;
+    }
+    if (std::find(data.begin() + offset, data.end(), static_cast<BYTE>(0)) != data.end()) {
+        return false;
+    }
+
+    const int inputLength = static_cast<int>(data.size() - offset);
+    if (inputLength == 0) {
+        return true;
+    }
+
+    const char* input = reinterpret_cast<const char*>(data.data() + offset);
+    const int outputLength = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                                                  input, inputLength, nullptr, 0);
+    if (outputLength <= 0) {
+        return false;
+    }
+
+    std::wstring decoded(static_cast<size_t>(outputLength), L'\0');
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, input, inputLength,
+                            &decoded[0], outputLength) != outputLength) {
+        return false;
+    }
+
+    content.swap(decoded);
+    return true;
 }
 
 std::wstring GetAppDataPath()
