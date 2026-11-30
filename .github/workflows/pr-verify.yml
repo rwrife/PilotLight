@@ -21,6 +21,22 @@ jobs:
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
 
+      - name: Install MFC libraries
+        shell: pwsh
+        run: |
+          $installerRoot = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer'
+          $vswhere = Join-Path $installerRoot 'vswhere.exe'
+          $installPath = & $vswhere -latest -products '*' -property installationPath
+          if (-not $installPath) {
+            throw 'Could not locate Visual Studio to install MFC.'
+          }
+
+          $installer = Join-Path $installerRoot 'vs_installer.exe'
+          & $installer modify --installPath $installPath --add Microsoft.VisualStudio.Component.VC.ATLMFC --quiet --norestart --wait
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+
       - name: Build Release (x86)
         run: |
           msbuild PilotLight/PilotLight.vcxproj /p:Configuration=Release /p:Platform=Win32
