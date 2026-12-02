@@ -12,7 +12,7 @@ on:
 jobs:
   build-and-package:
     name: Build Release and Upload EXE
-    runs-on: windows-latest
+    runs-on: windows-2022
 
     steps:
       - name: Checkout repository
@@ -20,22 +20,6 @@ jobs:
 
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
-
-      - name: Install MFC libraries
-        shell: pwsh
-        run: |
-          $installerRoot = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer'
-          $vswhere = Join-Path $installerRoot 'vswhere.exe'
-          $installPath = & $vswhere -latest -products '*' -property installationPath
-          if (-not $installPath) {
-            throw 'Could not locate Visual Studio to install MFC.'
-          }
-
-          $installer = Join-Path $installerRoot 'vs_installer.exe'
-          & $installer modify --installPath $installPath --add Microsoft.VisualStudio.Component.VC.14.44.17.14.MFC --quiet --norestart --wait
-          if ($LASTEXITCODE -ne 0) {
-            exit $LASTEXITCODE
-          }
 
       - name: Build Release (x86)
         run: |
