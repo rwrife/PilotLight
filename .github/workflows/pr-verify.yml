@@ -32,7 +32,7 @@ jobs:
           }
 
           $installer = Join-Path $installerRoot 'vs_installer.exe'
-          & $installer modify --installPath $installPath --add Microsoft.VisualStudio.Component.VC.ATLMFC --quiet --norestart --wait
+          & $installer modify --installPath $installPath --add Microsoft.VisualStudio.Component.VC.14.44.17.14.MFC --quiet --norestart --wait
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
           }
