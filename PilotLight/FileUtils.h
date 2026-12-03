@@ -4,6 +4,9 @@
 #include <windows.h>
 
 namespace FileUtils {
+    constexpr size_t MaxTextFileBytes = 1024 * 1024;
+    constexpr size_t MaxTextAttachmentsBytes = 4 * 1024 * 1024;
+
     // File selection dialog
     std::vector<std::wstring> SelectFiles(HWND parent, const wchar_t* filter, bool multiSelect = true);
     
@@ -21,6 +24,8 @@ namespace FileUtils {
     // File validation
     bool ValidateFileSize(const std::wstring& path, size_t maxBytes);
     bool ValidateFileType(const std::wstring& filename);
+    bool IsTextFile(const std::wstring& filename);
+    bool DecodeTextFileContent(const std::vector<BYTE>& data, std::wstring& content);
     
     // Path helpers
     std::wstring GetAppDataPath();

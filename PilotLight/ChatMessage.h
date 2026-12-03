@@ -8,6 +8,7 @@ struct FileAttachment {
     std::wstring filename;
     std::wstring mimeType;
     std::string base64Data;  // base64 encoded file content
+    std::wstring textContent;
     size_t originalSize;
 
     FileAttachment() : originalSize(0) {}

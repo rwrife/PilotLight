@@ -3,3 +3,4 @@ PilotLight/x64
 PilotLight/PilotLight
 .vs
 *.user
+.worktrees/
