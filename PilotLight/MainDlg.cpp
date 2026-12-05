@@ -467,6 +467,17 @@ void CMainDlg::OnSendMessage()
 
     if (inputText.IsEmpty()) return;
 
+    for (const auto& attachment : m_pendingAttachments) {
+        if (FileUtils::IsTextFile(attachment.filename)) {
+            if (AfxMessageBox(
+                L"Selected UTF-8 text files will be sent to your configured provider with this message and later messages in this conversation. Other attachment types are not sent. Continue?",
+                MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2) != IDYES) {
+                return;
+            }
+            break;
+        }
+    }
+
     // Create user message
     ChatMessage userMsg(ChatMessage::Role::User, (LPCTSTR)inputText);
     userMsg.attachments = m_pendingAttachments;
