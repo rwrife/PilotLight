@@ -143,7 +143,7 @@ BOOL CMainDlg::OnInitDialog()
     m_tooltip.AddTool(&m_btnMaximize, L"Maximize/Restore");
     m_tooltip.AddTool(&m_btnClose, L"Close");
     m_tooltip.AddTool(&m_btnSend, L"Send Message");
-    m_tooltip.AddTool(&m_btnAttach, L"Attach Files");
+    m_tooltip.AddTool(&m_btnAttach, L"UTF-8 text/source files: max 1 MB per file and 4 MB per conversation. Other supported files are not sent.");
     m_tooltip.AddTool(&m_btnCopyLastResponse, L"Copy latest assistant response");
     m_tooltip.AddTool(&m_attachmentList, L"No pending files");
 
@@ -503,7 +503,12 @@ void CMainDlg::OnSendMessage()
 // Attach file
 void CMainDlg::OnAttachFile()
 {
-    const wchar_t* filter = L"Supported Files\0*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.pdf;*.txt;*.doc;*.docx\0All Files\0*.*\0\0";
+    const wchar_t* filter =
+        L"Text and source files (UTF-8, max 1 MB each)\0"
+        L"*.txt;*.md;*.markdown;*.c;*.h;*.cc;*.cpp;*.cxx;*.hpp;*.hxx;*.cs;*.go;*.rs;*.py;*.js;*.jsx;*.ts;*.tsx;*.java;*.json;*.xml;*.yaml;*.yml;*.toml;*.ini;*.cfg;*.html;*.htm;*.css;*.sql;*.sh;*.bat;*.ps1;*.log;*.csv\0"
+        L"Other attachments (not sent to provider)\0"
+        L"*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.pdf;*.doc;*.docx\0"
+        L"All Files\0*.*\0\0";
     std::vector<std::wstring> files = FileUtils::SelectFiles(m_hWnd, filter, true);
 
     for (const auto& filePath : files) {
