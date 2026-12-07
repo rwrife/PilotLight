@@ -43,8 +43,11 @@ Use the in-app **Settings** panel (gear icon) to configure:
 - **OpenAI API Key**
 - **Stub/sample-data mode**
 
-Settings are stored per-user under:
-- `%APPDATA%\\PilotLight\\settings.ini`
+Endpoints and demo-mode settings are stored under `%APPDATA%\\PilotLight\\settings.ini`.
+The API key is protected with Windows DPAPI for the current Windows account in
+`%APPDATA%\\PilotLight\\api_key.dat`. Existing plaintext API keys in `settings.ini`
+are migrated on first load; if migration fails, PilotLight shows a warning and
+leaves the existing settings intact.
 
 Environment variable fallbacks are also supported:
 - `PILOTLIGHT_OPENAI_ENDPOINT`

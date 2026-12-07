@@ -1159,7 +1159,12 @@ bool CMainDlg::SaveSettingsFromUI()
     SettingsStore::SetApiKey(apiKey.GetString());
 
     SettingsStore::SetStubModeEnabled(m_settingsStubToggle.GetCheck() == BST_CHECKED);
-    SettingsStore::Save();
+    std::wstring saveError;
+    if (!SettingsStore::Save(&saveError)) {
+        AfxMessageBox((L"Could not save settings. " + saveError).c_str(), MB_OK | MB_ICONERROR);
+        m_settingsApiKey.SetFocus();
+        return false;
+    }
     return true;
 }
 

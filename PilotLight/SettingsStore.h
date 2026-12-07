@@ -15,7 +15,7 @@ public:
     static void SetEndpoint(const std::wstring& endpoint);
     static void SetStubModeEnabled(bool enabled);
     static bool IsStubModeEnabled();
-    static void Save();
+    static bool Save(std::wstring* errorMessage = nullptr);
 
 private:
     static void EnsureLoaded();
