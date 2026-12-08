@@ -1199,7 +1199,10 @@ void CMainDlg::OnStubToggle()
 {
     bool enabled = (m_settingsStubToggle.GetCheck() == BST_CHECKED);
     SettingsStore::SetStubModeEnabled(enabled);
-    SettingsStore::Save();
+    std::wstring saveError;
+    if (!SettingsStore::Save(&saveError)) {
+        AfxMessageBox((L"Could not save settings. " + saveError).c_str(), MB_OK | MB_ICONERROR);
+    }
 
     if (enabled) {
         PopulateSampleHistory();
