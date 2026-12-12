@@ -35,5 +35,5 @@ struct ChatMessage {
     std::wstring RoleToString() const;
     static Role StringToRole(const std::wstring& str);
     std::wstring ToJson() const;
-    static ChatMessage FromJson(const std::wstring& json);
+    static bool TryFromJson(const std::wstring& json, ChatMessage& message);
 };

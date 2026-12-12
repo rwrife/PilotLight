@@ -19,6 +19,12 @@ jobs:
           msbuild PilotLight/PilotLight.vcxproj /p:Configuration=Release /p:Platform=Win32
         shell: cmd
 
+      - name: Build and run chat history regression tests
+        run: |
+          msbuild tests/ChatHistoryTests.vcxproj /p:Configuration=Release /p:Platform=Win32
+          tests/Release/ChatHistoryTests.exe
+        shell: cmd
+
       - name: Upload EXE (x86)
         uses: actions/upload-artifact@v4
         with:

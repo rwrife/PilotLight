@@ -90,6 +90,7 @@ private:
 
     // Chat engine
     ChatEngine* m_chatEngine;
+    bool m_historyLoadFailed;
 
     // Pending attachments
     std::vector<FileAttachment> m_pendingAttachments;
