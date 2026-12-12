@@ -6,6 +6,8 @@
 // Chat history container with persistence
 class ChatHistory {
 public:
+    enum class LoadResult { Loaded, NotFound, Error };
+
     ChatHistory();
     ~ChatHistory();
 
@@ -14,7 +16,7 @@ public:
     void Clear();
     
     bool SaveToFile(const std::wstring& path);
-    bool LoadFromFile(const std::wstring& path);
+    LoadResult LoadFromFile(const std::wstring& path, bool& hasAttachments);
 
 private:
     std::vector<ChatMessage> m_messages;

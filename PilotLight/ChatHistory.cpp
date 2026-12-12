@@ -1,8 +1,162 @@
 #include "ChatHistory.h"
-#include <fstream>
-#include <sstream>
 #include <windows.h>
-#include <shlobj.h>
+#include <limits>
+#include <string>
+#include <vector>
+
+namespace {
+    bool ConvertToUtf8(const std::wstring& text, std::string& utf8)
+    {
+        if (text.size() > static_cast<size_t>((std::numeric_limits<int>::max)())) return false;
+        if (text.empty()) {
+            utf8.clear();
+            return true;
+        }
+
+        const int inputLength = static_cast<int>(text.size());
+        const int byteCount = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS,
+            text.data(), inputLength, nullptr, 0, nullptr, nullptr);
+        if (byteCount <= 0) return false;
+
+        utf8.resize(static_cast<size_t>(byteCount));
+        return WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text.data(),
+            inputLength, &utf8[0], byteCount, nullptr, nullptr) == byteCount;
+    }
+
+    bool ConvertFromCodePage(const char* bytes, int byteCount, UINT codePage,
+        DWORD flags, std::wstring& text)
+    {
+        if (byteCount == 0) {
+            text.clear();
+            return true;
+        }
+        const int charCount = MultiByteToWideChar(codePage, flags, bytes, byteCount,
+            nullptr, 0);
+        if (charCount <= 0) return false;
+
+        text.resize(static_cast<size_t>(charCount));
+        return MultiByteToWideChar(codePage, flags, bytes, byteCount, &text[0],
+            charCount) == charCount;
+    }
+
+    bool ConvertFromUtf8(const std::vector<char>& bytes, std::wstring& text)
+    {
+        size_t start = 0;
+        if (bytes.size() >= 3 &&
+            static_cast<unsigned char>(bytes[0]) == 0xef &&
+            static_cast<unsigned char>(bytes[1]) == 0xbb &&
+            static_cast<unsigned char>(bytes[2]) == 0xbf) {
+            start = 3;
+        } else if (bytes.size() >= 2 &&
+            static_cast<unsigned char>(bytes[0]) == 0xff &&
+            static_cast<unsigned char>(bytes[1]) == 0xfe) {
+            const size_t contentSize = bytes.size() - 2;
+            if (contentSize % 2 != 0 ||
+                contentSize > static_cast<size_t>((std::numeric_limits<int>::max)())) {
+                return false;
+            }
+            return ConvertFromCodePage(bytes.data() + 2, static_cast<int>(contentSize),
+                1200, MB_ERR_INVALID_CHARS, text);
+        }
+
+        const size_t contentSize = bytes.size() - start;
+        if (contentSize > static_cast<size_t>((std::numeric_limits<int>::max)())) return false;
+        if (ConvertFromCodePage(bytes.data() + start, static_cast<int>(contentSize),
+                CP_UTF8, MB_ERR_INVALID_CHARS, text)) {
+            return true;
+        }
+
+        // Earlier history files used the active Windows code page.
+        return start == 0 && ConvertFromCodePage(bytes.data(),
+            static_cast<int>(contentSize), CP_ACP, 0, text);
+    }
+
+    class HistoryArrayReader {
+    public:
+        explicit HistoryArrayReader(const std::wstring& json) : m_json(json), m_pos(0) {}
+
+        bool Read(std::vector<ChatMessage>& messages)
+        {
+            SkipWhitespace();
+            if (!Consume(L'[')) return false;
+            SkipWhitespace();
+            if (Consume(L']')) {
+                SkipWhitespace();
+                return m_pos == m_json.size();
+            }
+
+            while (true) {
+                SkipWhitespace();
+                const size_t objectStart = m_pos;
+                if (!FindObjectEnd()) return false;
+
+                ChatMessage message;
+                if (!ChatMessage::TryFromJson(
+                        m_json.substr(objectStart, m_pos - objectStart), message)) {
+                    return false;
+                }
+                messages.push_back(message);
+
+                SkipWhitespace();
+                if (Consume(L']')) break;
+                if (!Consume(L',')) return false;
+                SkipWhitespace();
+            }
+
+            SkipWhitespace();
+            return m_pos == m_json.size();
+        }
+
+    private:
+        const std::wstring& m_json;
+        size_t m_pos;
+
+        void SkipWhitespace()
+        {
+            while (m_pos < m_json.size() &&
+                (m_json[m_pos] == L' ' || m_json[m_pos] == L'\t' ||
+                 m_json[m_pos] == L'\r' || m_json[m_pos] == L'\n')) {
+                ++m_pos;
+            }
+        }
+
+        bool Consume(wchar_t expected)
+        {
+            if (m_pos >= m_json.size() || m_json[m_pos] != expected) return false;
+            ++m_pos;
+            return true;
+        }
+
+        bool FindObjectEnd()
+        {
+            if (!Consume(L'{')) return false;
+            size_t depth = 1;
+            bool inString = false;
+            bool escaped = false;
+            while (m_pos < m_json.size()) {
+                const wchar_t c = m_json[m_pos++];
+                if (inString) {
+                    if (escaped) {
+                        escaped = false;
+                    } else if (c == L'\\') {
+                        escaped = true;
+                    } else if (c == L'"') {
+                        inString = false;
+                    }
+                    continue;
+                }
+                if (c == L'"') {
+                    inString = true;
+                } else if (c == L'{') {
+                    ++depth;
+                } else if (c == L'}' && --depth == 0) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    };
+}
 
 ChatHistory::ChatHistory()
 {
@@ -29,50 +183,95 @@ void ChatHistory::Clear()
 
 bool ChatHistory::SaveToFile(const std::wstring& path)
 {
-    std::wofstream file(path, std::ios::out | std::ios::trunc);
-    if (!file.is_open()) {
+    std::wstring json = L"[\n";
+    for (size_t i = 0; i < m_messages.size(); ++i) {
+        if (i > 0) json += L",\n";
+        json += L"  " + m_messages[i].ToJson();
+    }
+    json += L"\n]\n";
+
+    std::string utf8;
+    if (!ConvertToUtf8(json, utf8)) return false;
+
+    const std::wstring temporaryPath = path + L".tmp";
+    HANDLE file = CreateFileW(temporaryPath.c_str(), GENERIC_WRITE, 0, nullptr,
+        CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+
+    bool written = true;
+    size_t offset = 0;
+    while (offset < utf8.size()) {
+        const size_t remaining = utf8.size() - offset;
+        const DWORD chunkSize = remaining > MAXDWORD ? MAXDWORD : static_cast<DWORD>(remaining);
+        DWORD bytesWritten = 0;
+        if (!WriteFile(file, utf8.data() + offset, chunkSize, &bytesWritten, nullptr) ||
+            bytesWritten != chunkSize) {
+            written = false;
+            break;
+        }
+        offset += bytesWritten;
+    }
+    if (!FlushFileBuffers(file)) written = false;
+    if (!CloseHandle(file)) written = false;
+
+    if (!written || !MoveFileExW(temporaryPath.c_str(), path.c_str(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileW(temporaryPath.c_str());
         return false;
     }
-
-    file << L"[\n";
-    for (size_t i = 0; i < m_messages.size(); ++i) {
-        if (i > 0) file << L",\n";
-        file << L"  " << m_messages[i].ToJson();
-    }
-    file << L"\n]\n";
-
-    file.close();
     return true;
 }
 
-bool ChatHistory::LoadFromFile(const std::wstring& path)
+ChatHistory::LoadResult ChatHistory::LoadFromFile(
+    const std::wstring& path, bool& hasAttachments)
 {
-    std::wifstream file(path);
-    if (!file.is_open()) {
-        return false;
+    hasAttachments = false;
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        const DWORD error = GetLastError();
+        return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND
+            ? LoadResult::NotFound : LoadResult::Error;
     }
 
-    m_messages.clear();
-
-    std::wstring content;
-    std::wstring line;
-    while (std::getline(file, line)) {
-        content += line + L"\n";
-    }
-    file.close();
-
-    // Basic parsing - extract JSON objects between { and }
-    size_t pos = 0;
-    while ((pos = content.find(L'{', pos)) != std::wstring::npos) {
-        size_t end = content.find(L'}', pos);
-        if (end == std::wstring::npos) break;
-        
-        std::wstring msgJson = content.substr(pos, end - pos + 1);
-        ChatMessage msg = ChatMessage::FromJson(msgJson);
-        m_messages.push_back(msg);
-        
-        pos = end + 1;
+    LARGE_INTEGER fileSize = {};
+    if (!GetFileSizeEx(file, &fileSize) || fileSize.QuadPart < 0 ||
+        static_cast<unsigned long long>(fileSize.QuadPart) >
+            static_cast<unsigned long long>((std::numeric_limits<int>::max)())) {
+        CloseHandle(file);
+        return LoadResult::Error;
     }
 
-    return true;
+    std::vector<char> bytes(static_cast<size_t>(fileSize.QuadPart));
+    size_t offset = 0;
+    bool read = true;
+    while (offset < bytes.size()) {
+        const size_t remaining = bytes.size() - offset;
+        const DWORD chunkSize = remaining > MAXDWORD ? MAXDWORD : static_cast<DWORD>(remaining);
+        DWORD bytesRead = 0;
+        if (!ReadFile(file, &bytes[offset], chunkSize, &bytesRead, nullptr) ||
+            bytesRead != chunkSize) {
+            read = false;
+            break;
+        }
+        offset += bytesRead;
+    }
+    if (!CloseHandle(file)) read = false;
+    if (!read) return LoadResult::Error;
+
+    std::wstring json;
+    if (!ConvertFromUtf8(bytes, json)) return LoadResult::Error;
+
+    std::vector<ChatMessage> loadedMessages;
+    HistoryArrayReader reader(json);
+    if (!reader.Read(loadedMessages)) return LoadResult::Error;
+
+    for (const ChatMessage& message : loadedMessages) {
+        if (!message.attachments.empty()) {
+            hasAttachments = true;
+            break;
+        }
+    }
+    m_messages.swap(loadedMessages);
+    return LoadResult::Loaded;
 }

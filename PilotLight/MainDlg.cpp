@@ -742,12 +742,17 @@ void CMainDlg::UpdateChatDisplay()
 void CMainDlg::SaveChatHistory()
 {
     std::wstring appDataPath = FileUtils::GetAppDataPath();
-    if (appDataPath.empty()) return;
-
-    FileUtils::EnsureDirectoryExists(appDataPath);
+    if (appDataPath.empty() || !FileUtils::EnsureDirectoryExists(appDataPath)) {
+        AfxMessageBox(L"Could not save chat history because the user data folder is unavailable.",
+            MB_OK | MB_ICONERROR);
+        return;
+    }
 
     std::wstring historyPath = appDataPath + L"\\history.json";
-    m_chatEngine->GetHistory().SaveToFile(historyPath);
+    if (!m_chatEngine->GetHistory().SaveToFile(historyPath)) {
+        AfxMessageBox(L"Could not save chat history. Your previous saved conversation was not replaced.",
+            MB_OK | MB_ICONERROR);
+    }
 }
 
 std::wstring CMainDlg::FindLatestAssistantMessage() const
@@ -770,10 +775,23 @@ std::wstring CMainDlg::FindLatestAssistantMessage() const
 void CMainDlg::LoadChatHistory()
 {
     std::wstring appDataPath = FileUtils::GetAppDataPath();
-    if (appDataPath.empty()) return;
+    if (appDataPath.empty()) {
+        AfxMessageBox(L"Could not open the saved conversation because the user data folder is unavailable.",
+            MB_OK | MB_ICONERROR);
+        return;
+    }
 
     std::wstring historyPath = appDataPath + L"\\history.json";
-    m_chatEngine->GetHistory().LoadFromFile(historyPath);
+    bool hasAttachments = false;
+    const ChatHistory::LoadResult result =
+        m_chatEngine->GetHistory().LoadFromFile(historyPath, hasAttachments);
+    if (result == ChatHistory::LoadResult::Error) {
+        AfxMessageBox(L"The saved conversation could not be read. The file was left unchanged.",
+            MB_OK | MB_ICONERROR);
+    } else if (result == ChatHistory::LoadResult::Loaded && hasAttachments) {
+        AfxMessageBox(L"Files attached in this saved conversation were not retained. Reattach the files before asking follow-up questions.",
+            MB_OK | MB_ICONINFORMATION);
+    }
 }
 
 // Set minimum window size
