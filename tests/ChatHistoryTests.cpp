@@ -84,12 +84,18 @@ int wmain()
     passed &= Check(loaded.GetMessages().size() == 2 &&
         loaded.GetMessages()[0].content == user.content,
         "malformed history replaced the in-memory conversation");
+    passed &= Check(!loaded.SaveToFile(path),
+        "malformed history was overwritten by a subsequent save");
 
     const std::wstring invalidSavePath = path + L"\\missing\\history.json";
     passed &= Check(!original.SaveToFile(invalidSavePath),
         "saving into a missing directory unexpectedly succeeded");
     passed &= Check(loaded.GetMessages().size() == 2,
         "failed save altered the loaded conversation");
+
+    loaded.Clear();
+    passed &= Check(loaded.SaveToFile(path),
+        "explicitly clearing history did not allow replacing the saved file");
 
     DeleteFileW(path.c_str());
     return passed ? 0 : 1;

@@ -61,13 +61,14 @@ namespace {
 
         const size_t contentSize = bytes.size() - start;
         if (contentSize > static_cast<size_t>((std::numeric_limits<int>::max)())) return false;
-        if (ConvertFromCodePage(bytes.data() + start, static_cast<int>(contentSize),
+        const char* content = bytes.empty() ? "" : bytes.data() + start;
+        if (ConvertFromCodePage(content, static_cast<int>(contentSize),
                 CP_UTF8, MB_ERR_INVALID_CHARS, text)) {
             return true;
         }
 
         // Earlier history files used the active Windows code page.
-        return start == 0 && ConvertFromCodePage(bytes.data(),
+        return start == 0 && ConvertFromCodePage(content,
             static_cast<int>(contentSize), CP_ACP, 0, text);
     }
 
@@ -159,6 +160,7 @@ namespace {
 }
 
 ChatHistory::ChatHistory()
+    : m_preserveUnreadableFile(false)
 {
 }
 
@@ -179,10 +181,13 @@ const std::vector<ChatMessage>& ChatHistory::GetMessages() const
 void ChatHistory::Clear()
 {
     m_messages.clear();
+    m_preserveUnreadableFile = false;
 }
 
 bool ChatHistory::SaveToFile(const std::wstring& path)
 {
+    if (m_preserveUnreadableFile) return false;
+
     std::wstring json = L"[\n";
     for (size_t i = 0; i < m_messages.size(); ++i) {
         if (i > 0) json += L",\n";
@@ -230,8 +235,12 @@ ChatHistory::LoadResult ChatHistory::LoadFromFile(
         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE) {
         const DWORD error = GetLastError();
-        return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND
-            ? LoadResult::NotFound : LoadResult::Error;
+        if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
+            m_preserveUnreadableFile = false;
+            return LoadResult::NotFound;
+        }
+        m_preserveUnreadableFile = true;
+        return LoadResult::Error;
     }
 
     LARGE_INTEGER fileSize = {};
@@ -239,6 +248,7 @@ ChatHistory::LoadResult ChatHistory::LoadFromFile(
         static_cast<unsigned long long>(fileSize.QuadPart) >
             static_cast<unsigned long long>((std::numeric_limits<int>::max)())) {
         CloseHandle(file);
+        m_preserveUnreadableFile = true;
         return LoadResult::Error;
     }
 
@@ -257,14 +267,23 @@ ChatHistory::LoadResult ChatHistory::LoadFromFile(
         offset += bytesRead;
     }
     if (!CloseHandle(file)) read = false;
-    if (!read) return LoadResult::Error;
+    if (!read) {
+        m_preserveUnreadableFile = true;
+        return LoadResult::Error;
+    }
 
     std::wstring json;
-    if (!ConvertFromUtf8(bytes, json)) return LoadResult::Error;
+    if (!ConvertFromUtf8(bytes, json)) {
+        m_preserveUnreadableFile = true;
+        return LoadResult::Error;
+    }
 
     std::vector<ChatMessage> loadedMessages;
     HistoryArrayReader reader(json);
-    if (!reader.Read(loadedMessages)) return LoadResult::Error;
+    if (!reader.Read(loadedMessages)) {
+        m_preserveUnreadableFile = true;
+        return LoadResult::Error;
+    }
 
     for (const ChatMessage& message : loadedMessages) {
         if (!message.attachments.empty()) {
@@ -273,5 +292,6 @@ ChatHistory::LoadResult ChatHistory::LoadFromFile(
         }
     }
     m_messages.swap(loadedMessages);
+    m_preserveUnreadableFile = false;
     return LoadResult::Loaded;
 }

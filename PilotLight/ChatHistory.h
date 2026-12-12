@@ -20,4 +20,5 @@ public:
 
 private:
     std::vector<ChatMessage> m_messages;
+    bool m_preserveUnreadableFile;
 };

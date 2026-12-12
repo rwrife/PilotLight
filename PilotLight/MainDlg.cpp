@@ -16,6 +16,7 @@
 CMainDlg::CMainDlg(CWnd* pParent /*=nullptr*/)
     : CDialogEx(IDD_MAIN_DIALOG, pParent)
     , m_chatEngine(nullptr)
+    , m_historyLoadFailed(false)
     , m_btnMinimizeState(Theme::ButtonState::Normal)
     , m_btnMaximizeState(Theme::ButtonState::Normal)
     , m_btnCloseState(Theme::ButtonState::Normal)
@@ -675,6 +676,7 @@ void CMainDlg::OnClearHistory()
 {
     if (AfxMessageBox(L"Clear all chat history?", MB_YESNO | MB_ICONQUESTION) == IDYES) {
         m_chatEngine->ClearHistory();
+        m_historyLoadFailed = false;
         m_chat.SetWindowText(L"");
         SaveChatHistory();
     }
@@ -741,6 +743,8 @@ void CMainDlg::UpdateChatDisplay()
 // Save chat history
 void CMainDlg::SaveChatHistory()
 {
+    if (m_historyLoadFailed) return;
+
     std::wstring appDataPath = FileUtils::GetAppDataPath();
     if (appDataPath.empty() || !FileUtils::EnsureDirectoryExists(appDataPath)) {
         AfxMessageBox(L"Could not save chat history because the user data folder is unavailable.",
@@ -786,7 +790,8 @@ void CMainDlg::LoadChatHistory()
     const ChatHistory::LoadResult result =
         m_chatEngine->GetHistory().LoadFromFile(historyPath, hasAttachments);
     if (result == ChatHistory::LoadResult::Error) {
-        AfxMessageBox(L"The saved conversation could not be read. The file was left unchanged.",
+        m_historyLoadFailed = true;
+        AfxMessageBox(L"The saved conversation could not be read. The file was left unchanged, and this session will not be saved over it. Clear chat history if you want to replace the saved file.",
             MB_OK | MB_ICONERROR);
     } else if (result == ChatHistory::LoadResult::Loaded && hasAttachments) {
         AfxMessageBox(L"Files attached in this saved conversation were not retained. Reattach the files before asking follow-up questions.",
