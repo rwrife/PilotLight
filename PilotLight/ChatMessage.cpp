@@ -292,8 +292,9 @@ namespace {
             return hasFilename && hasMimeType && hasSize;
         }
 
-        bool SkipValue()
+        bool SkipValue(unsigned depth = 0)
         {
+            if (depth >= 64) return false;
             SkipWhitespace();
             if (m_pos >= m_input.size()) return false;
             if (m_input[m_pos] == L'"') {
@@ -308,7 +309,7 @@ namespace {
                     std::wstring key;
                     if (!ReadString(key)) return false;
                     SkipWhitespace();
-                    if (!Consume(L':') || !SkipValue()) return false;
+                    if (!Consume(L':') || !SkipValue(depth + 1)) return false;
                     SkipWhitespace();
                     if (Consume(L'}')) return true;
                     if (!Consume(L',')) return false;
@@ -320,7 +321,7 @@ namespace {
                 SkipWhitespace();
                 if (Consume(L']')) return true;
                 while (true) {
-                    if (!SkipValue()) return false;
+                    if (!SkipValue(depth + 1)) return false;
                     SkipWhitespace();
                     if (Consume(L']')) return true;
                     if (!Consume(L',')) return false;

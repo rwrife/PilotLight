@@ -1,26 +1,28 @@
 #include "ChatHistory.h"
 #include <windows.h>
+#include <cstring>
 #include <limits>
 #include <string>
 #include <vector>
 
 namespace {
+    constexpr char Utf8Bom[] = "\xef\xbb\xbf";
+    constexpr size_t Utf8BomSize = sizeof(Utf8Bom) - 1;
+
     bool ConvertToUtf8(const std::wstring& text, std::string& utf8)
     {
         if (text.size() > static_cast<size_t>((std::numeric_limits<int>::max)())) return false;
-        if (text.empty()) {
-            utf8.clear();
-            return true;
-        }
+        utf8.assign(Utf8Bom, Utf8BomSize);
+        if (text.empty()) return true;
 
         const int inputLength = static_cast<int>(text.size());
         const int byteCount = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS,
             text.data(), inputLength, nullptr, 0, nullptr, nullptr);
         if (byteCount <= 0) return false;
 
-        utf8.resize(static_cast<size_t>(byteCount));
+        utf8.resize(Utf8BomSize + static_cast<size_t>(byteCount));
         return WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text.data(),
-            inputLength, &utf8[0], byteCount, nullptr, nullptr) == byteCount;
+            inputLength, &utf8[Utf8BomSize], byteCount, nullptr, nullptr) == byteCount;
     }
 
     bool ConvertFromCodePage(const char* bytes, int byteCount, UINT codePage,
@@ -42,11 +44,9 @@ namespace {
     bool ConvertFromUtf8(const std::vector<char>& bytes, std::wstring& text)
     {
         size_t start = 0;
-        if (bytes.size() >= 3 &&
-            static_cast<unsigned char>(bytes[0]) == 0xef &&
-            static_cast<unsigned char>(bytes[1]) == 0xbb &&
-            static_cast<unsigned char>(bytes[2]) == 0xbf) {
-            start = 3;
+        if (bytes.size() >= Utf8BomSize &&
+            std::memcmp(bytes.data(), Utf8Bom, Utf8BomSize) == 0) {
+            start = Utf8BomSize;
         } else if (bytes.size() >= 2 &&
             static_cast<unsigned char>(bytes[0]) == 0xff &&
             static_cast<unsigned char>(bytes[1]) == 0xfe) {
@@ -67,7 +67,7 @@ namespace {
             return true;
         }
 
-        // Earlier history files used the active Windows code page.
+        // Only unmarked legacy files may fall back to the Windows code page.
         return start == 0 && ConvertFromCodePage(content,
             static_cast<int>(contentSize), CP_ACP, 0, text);
     }
