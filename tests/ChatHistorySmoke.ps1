@@ -31,9 +31,14 @@ function Test-Reopen([string]$fixture, [string]$expectedNotice, [bool]$preserveB
             $null -ne $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $noticeText)
         }
         $noticeHandle = $notice.Current.NativeWindowHandle
-        $ok = $notice.FindFirst([Windows.Automation.TreeScope]::Descendants,
-            [Windows.Automation.PropertyCondition]::new(
-                [Windows.Automation.AutomationElement]::AutomationIdProperty, '1'))
+        $button = [Windows.Automation.PropertyCondition]::new(
+            [Windows.Automation.AutomationElement]::ControlTypeProperty,
+            [Windows.Automation.ControlType]::Button)
+        for ($i = 0; $i -lt 50; ++$i) {
+            $ok = $notice.FindFirst([Windows.Automation.TreeScope]::Descendants, $button)
+            if ($null -ne $ok) { break }
+            Start-Sleep -Milliseconds 100
+        }
         if ($null -eq $ok) { throw 'The history notice had no OK button.' }
         $ok.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
         $main = Find-Window $process {
