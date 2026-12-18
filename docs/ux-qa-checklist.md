@@ -22,6 +22,8 @@ Use this quick checklist after changes to chat chrome, input controls, or attach
 - [ ] If the user has scrolled up, new messages do not yank scroll unexpectedly.
 - [ ] Window resize keeps title bar, chat surface, input area, and settings controls aligned.
 - [ ] Settings panel blocks background chat interactions while open.
+- [ ] In a disposable Windows profile, send a chat with multiple attachments, close and reopen PilotLight, and verify that the transcript reopens and the notice asks you to reattach the files.
+- [ ] In that profile, open a malformed history file. Verify that opening and closing PilotLight leaves the file unchanged and that only an explicit Clear History allows replacing it.
 
 ## DPI and accessibility sanity check
 
