@@ -1,4 +1,5 @@
 #include "../PilotLight/ChatHistory.h"
+#include "../PilotLight/FileContext.h"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -132,6 +133,34 @@ int wmain()
         !hasAttachments && loaded.GetMessages().size() == 1 &&
         loaded.GetMessages()[0].content == L"Legacy chat",
         "unmarked legacy history could not be loaded");
+
+    ChatMessage withFiles(ChatMessage::Role::User, L"Summarize");
+    FileAttachment selected;
+    selected.filename = L"notes.txt";
+    selected.textContent = L"selected text";
+    selected.contentLoaded = true;
+    FileAttachment emptySelected;
+    emptySelected.filename = L"empty.md";
+    emptySelected.contentLoaded = true;
+    FileAttachment image;
+    image.filename = L"photo.png";
+    withFiles.attachments = { selected, emptySelected, image };
+    const std::wstring sent = FileContext::BuildMessageContent(withFiles);
+    passed &= Check(sent.find(L"[Selected attachment \"notes.txt\" begins]\nselected text\n[End selected attachment]") != std::wstring::npos,
+        "selected text file contents were not sent");
+    passed &= Check(sent.find(L"[Selected attachment \"empty.md\" begins]\n\n[End selected attachment]") != std::wstring::npos,
+        "an empty selected text file was not sent as empty");
+    passed &= Check(sent.find(L"\"photo.png\" was not included: only UTF-8 text") != std::wstring::npos,
+        "unsupported attachment was not described as omitted");
+
+    passed &= Check(original.SaveToFile(path) &&
+        loaded.LoadFromFile(path, hasAttachments) == ChatHistory::LoadResult::Loaded,
+        "reloading history with attachments failed");
+    const std::wstring resent = FileContext::BuildMessageContent(loaded.GetMessages()[0]);
+    passed &= Check(resent.find(L"was not included: its contents were not retained") != std::wstring::npos &&
+        resent.find(L"must not persist") == std::wstring::npos &&
+        resent.find(L"begins]") == std::wstring::npos,
+        "restored attachment was sent as if its contents were available");
 
     DeleteFileW(path.c_str());
     return passed ? 0 : 1;

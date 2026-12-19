@@ -9,9 +9,10 @@ struct FileAttachment {
     std::wstring mimeType;
     std::string base64Data;  // base64 encoded file content
     std::wstring textContent;
+    bool contentLoaded;  // false for attachments restored from saved history
     size_t originalSize;
 
-    FileAttachment() : originalSize(0) {}
+    FileAttachment() : contentLoaded(false), originalSize(0) {}
 };
 
 // Message representation with role, content, and optional attachments

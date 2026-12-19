@@ -4,3 +4,4 @@ PilotLight/PilotLight
 .vs
 *.user
 .worktrees/
+tests/Release/
