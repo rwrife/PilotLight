@@ -160,12 +160,16 @@ bool ValidateFileSize(const std::wstring& path, size_t maxBytes)
 
 bool ValidateFileType(const std::wstring& filename)
 {
+    if (IsTextFile(filename)) {
+        return true;
+    }
+
     std::wstring ext = PathFindExtension(filename.c_str());
     std::transform(ext.begin(), ext.end(), ext.begin(), ::towlower);
     
     const wchar_t* allowedExts[] = {
         L".png", L".jpg", L".jpeg", L".gif", L".bmp",
-        L".pdf", L".txt", L".doc", L".docx"
+        L".pdf", L".doc", L".docx"
     };
     
     for (const wchar_t* allowed : allowedExts) {
