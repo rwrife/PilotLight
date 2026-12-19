@@ -581,6 +581,7 @@ bool CMainDlg::AddPendingAttachmentFromPath(const std::wstring& filePath, bool s
             }
             return false;
         }
+        attachment.contentLoaded = true;
     }
 
     attachment.base64Data = FileUtils::EncodeBase64(fileData);
