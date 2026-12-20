@@ -39,6 +39,7 @@
   <ItemGroup>
     <ClCompile Include="..\PilotLight\ChatHistory.cpp" />
     <ClCompile Include="..\PilotLight\ChatMessage.cpp" />
+    <ClCompile Include="..\PilotLight\EndpointUrl.cpp" />
     <ClCompile Include="ChatHistoryTests.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

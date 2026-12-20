@@ -1,4 +1,5 @@
 #include "../PilotLight/ChatHistory.h"
+#include "../PilotLight/EndpointUrl.h"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -132,6 +133,26 @@ int wmain()
         !hasAttachments && loaded.GetMessages().size() == 1 &&
         loaded.GetMessages()[0].content == L"Legacy chat",
         "unmarked legacy history could not be loaded");
+
+    EndpointUrl::Parts endpoint;
+    std::wstring endpointError;
+    passed &= Check(EndpointUrl::Parse(L"https://api.example.com:8443/v1/chat/completions?api-version=1", endpoint, endpointError) &&
+        endpoint.secure && endpoint.host == L"api.example.com" && endpoint.port == 8443 &&
+        endpoint.path == L"/v1/chat/completions?api-version=1",
+        "https endpoint was not parsed with TLS, port, path, and query");
+    passed &= Check(EndpointUrl::Parse(L"http://localhost:11434/v1/chat/completions", endpoint, endpointError) &&
+        !endpoint.secure && endpoint.port == 11434,
+        "local http endpoint was not allowed without TLS");
+    passed &= Check(EndpointUrl::Parse(L"http://127.0.0.1:8080/v1", endpoint, endpointError) && !endpoint.secure,
+        "loopback IPv4 http endpoint was rejected");
+    passed &= Check(!EndpointUrl::Parse(L"http://api.example.com/v1", endpoint, endpointError) &&
+        endpointError.find(L"https://") != std::wstring::npos,
+        "remote http endpoint was allowed to send the API key unencrypted");
+    passed &= Check(!EndpointUrl::Parse(L"http://127.0.0.1.example.com/v1", endpoint, endpointError),
+        "hostname that only starts with a loopback address was treated as local");
+    passed &= Check(!EndpointUrl::Parse(L"ftp://localhost/v1", endpoint, endpointError) &&
+        !EndpointUrl::Parse(L"not a url", endpoint, endpointError),
+        "invalid endpoint URL was accepted");
 
     DeleteFileW(path.c_str());
     return passed ? 0 : 1;
