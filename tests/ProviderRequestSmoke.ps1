@@ -2,6 +2,17 @@ param([Parameter(Mandatory)][string]$Executable)
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class SmokeWin32 {
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, string lParam);
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+}
+"@
 $dataPath = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'PilotLight'
 $historyPath = Join-Path $dataPath 'history.json'
 $reply = 'Local endpoint reply'
@@ -79,8 +90,17 @@ try {
         $control
     }
 
-    (Find-Control '1005').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('Smoke request')
-    (Find-Control '1006').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    # The multi-line input does not expose a UI Automation value pattern, so drive the
+    # controls with the same window messages Windows uses.
+    $inputHandle = [IntPtr]$(Find-Control '1005').Current.NativeWindowHandle
+    $sendHandle = [IntPtr]$(Find-Control '1006').Current.NativeWindowHandle
+    if ([SmokeWin32]::SendMessage($inputHandle, 0x000C, [IntPtr]::Zero, 'Smoke request') -eq [IntPtr]::Zero) {
+        throw 'Could not enter the smoke-test message.'
+    }
+    # Post the Send click (WM_COMMAND, BN_CLICKED) so the test keeps running while PilotLight waits for the reply.
+    if (![SmokeWin32]::PostMessage([IntPtr]$main.Current.NativeWindowHandle, 0x0111, [IntPtr]1006, $sendHandle)) {
+        throw 'Could not press Send.'
+    }
 
     if (!$pending.AsyncWaitHandle.WaitOne(20000)) {
         throw 'PilotLight did not send a request to the local http:// endpoint.'
