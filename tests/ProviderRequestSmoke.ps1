@@ -112,16 +112,22 @@ try {
         throw "The local endpoint received an unexpected request:`n$request"
     }
 
+    # Saved history starts with PilotLight's built-in system message.
     $saved = $null
     for ($i = 0; $i -lt 100; ++$i) {
         if (Test-Path -LiteralPath $historyPath) {
-            $saved = @(Get-Content -LiteralPath $historyPath -Raw | ConvertFrom-Json)
-            if ($saved.Count -eq 2) { break }
+            # Windows PowerShell returns a JSON array as one object; piping the variable enumerates it.
+            $parsed = Get-Content -LiteralPath $historyPath -Raw | ConvertFrom-Json
+            $saved = @($parsed | ForEach-Object { $_ })
+            if ($saved.Count -ge 3) { break }
         }
         Start-Sleep -Milliseconds 100
     }
-    if ($null -eq $saved -or $saved.Count -ne 2 -or $saved[1].role -ne 'assistant' -or $saved[1].content -ne $reply) {
-        throw 'PilotLight did not show and save the reply from the local endpoint.'
+    if ($null -eq $saved -or $saved.Count -ne 3 -or
+        $saved[1].role -ne 'user' -or $saved[1].content -ne 'Smoke request' -or
+        $saved[2].role -ne 'assistant' -or $saved[2].content -ne $reply) {
+        $actual = if ($null -eq $saved) { '(no saved history)' } else { $saved | ConvertTo-Json -Compress -Depth 4 }
+        throw "PilotLight did not show and save the reply from the local endpoint. Saved history: $actual"
     }
 
     $main.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
