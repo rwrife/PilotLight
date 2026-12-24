@@ -1,4 +1,5 @@
 #include "OpenAIClient.h"
+#include "EndpointUrl.h"
 #include "JsonBuilder.h"
 #include "SettingsStore.h"
 #include <windows.h>
@@ -62,19 +63,10 @@ std::wstring OpenAIClient::SendHttpRequest(const std::wstring& jsonBody)
         return L"Error: OpenAI API key missing. Set it in Settings or via PILOTLIGHT_OPENAI_API_KEY.";
     }
 
-    // Parse URL
-    URL_COMPONENTS urlComp = {0};
-    urlComp.dwStructSize = sizeof(urlComp);
-    wchar_t hostName[256] = {0};
-    wchar_t urlPath[256] = {0};
-    urlComp.lpszHostName = hostName;
-    urlComp.dwHostNameLength = 256;
-    urlComp.lpszUrlPath = urlPath;
-    urlComp.dwUrlPathLength = 256;
-
-    std::wstring endpoint = Endpoint();
-    if (!WinHttpCrackUrl(endpoint.c_str(), 0, 0, &urlComp)) {
-        return L"Error: Invalid endpoint URL.";
+    EndpointUrl::Parts endpoint;
+    std::wstring endpointError;
+    if (!EndpointUrl::Parse(Endpoint(), endpoint, endpointError)) {
+        return L"Error: " + endpointError;
     }
 
     // Open session
@@ -87,17 +79,17 @@ std::wstring OpenAIClient::SendHttpRequest(const std::wstring& jsonBody)
     }
 
     // Connect
-    HINTERNET hConnect = WinHttpConnect(hSession, hostName, urlComp.nPort, 0);
+    HINTERNET hConnect = WinHttpConnect(hSession, endpoint.host.c_str(), endpoint.port, 0);
     if (!hConnect) {
         WinHttpCloseHandle(hSession);
         return L"Error: Failed to connect to server.";
     }
 
     // Open request
-    HINTERNET hRequest = WinHttpOpenRequest(hConnect, L"POST", urlPath,
+    HINTERNET hRequest = WinHttpOpenRequest(hConnect, L"POST", endpoint.path.c_str(),
                                              nullptr, WINHTTP_NO_REFERER,
                                              WINHTTP_DEFAULT_ACCEPT_TYPES,
-                                             WINHTTP_FLAG_SECURE);
+                                             endpoint.secure ? WINHTTP_FLAG_SECURE : 0);
     if (!hRequest) {
         WinHttpCloseHandle(hConnect);
         WinHttpCloseHandle(hSession);

@@ -1,0 +1,142 @@
+param([Parameter(Mandatory)][string]$Executable)
+
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class SmokeWin32 {
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, string lParam);
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+}
+"@
+$dataPath = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'PilotLight'
+$historyPath = Join-Path $dataPath 'history.json'
+$reply = 'Local endpoint reply'
+
+if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or (Test-Path -LiteralPath $dataPath)) {
+    throw 'Run this test only on a fresh CI runner without PilotLight data.'
+}
+
+# A one-request HTTP server on the loopback address stands in for the provider.
+$listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+$listener.Start()
+$port = $listener.LocalEndpoint.Port
+$server = [PowerShell]::Create().AddScript({
+    param($listener, $reply)
+    $client = $listener.AcceptTcpClient()
+    try {
+        $client.ReceiveTimeout = 10000
+        $stream = $client.GetStream()
+        $bytes = [Collections.Generic.List[byte]]::new()
+        $buffer = New-Object byte[] 4096
+        $headerEnd = -1
+        $contentLength = 0
+        while ($true) {
+            $read = $stream.Read($buffer, 0, $buffer.Length)
+            if ($read -le 0) { break }
+            $bytes.AddRange([byte[]]$buffer[0..($read - 1)])
+            $text = [Text.Encoding]::UTF8.GetString($bytes.ToArray())
+            if ($headerEnd -lt 0) {
+                $headerEnd = $text.IndexOf("`r`n`r`n")
+                if ($headerEnd -ge 0 -and $text -match '(?im)^Content-Length:\s*(\d+)') {
+                    $contentLength = [int]$Matches[1]
+                }
+            }
+            if ($headerEnd -ge 0 -and
+                $bytes.Count -ge [Text.Encoding]::UTF8.GetByteCount($text.Substring(0, $headerEnd + 4)) + $contentLength) {
+                break
+            }
+        }
+        $body = [Text.Encoding]::UTF8.GetBytes(
+            '{"choices":[{"message":{"role":"assistant","content":"' + $reply + '"}}]}')
+        $header = [Text.Encoding]::ASCII.GetBytes(
+            "HTTP/1.1 200 OK`r`nContent-Type: application/json`r`nContent-Length: $($body.Length)`r`nConnection: close`r`n`r`n")
+        $stream.Write($header, 0, $header.Length)
+        $stream.Write($body, 0, $body.Length)
+        $stream.Flush()
+        [Text.Encoding]::UTF8.GetString($bytes.ToArray())
+    } finally {
+        $client.Close()
+    }
+}).AddArgument($listener).AddArgument($reply)
+$pending = $server.BeginInvoke()
+
+$env:PILOTLIGHT_OPENAI_ENDPOINT = "http://127.0.0.1:$port/v1/chat/completions"
+$env:PILOTLIGHT_OPENAI_API_KEY = 'smoke-test-key'
+$process = Start-Process -FilePath $Executable -PassThru
+try {
+    $byProcess = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::ProcessIdProperty, $process.Id)
+    $main = $null
+    for ($i = 0; $i -lt 100 -and $null -eq $main; ++$i) {
+        if ($process.HasExited) { throw 'PilotLight exited before its window appeared.' }
+        foreach ($window in [Windows.Automation.AutomationElement]::RootElement.FindAll(
+                [Windows.Automation.TreeScope]::Children, $byProcess)) {
+            if ($window.Current.Name -eq 'PilotLight' -and $window.Current.IsEnabled) { $main = $window }
+        }
+        if ($null -eq $main) { Start-Sleep -Milliseconds 100 }
+    }
+    if ($null -eq $main) { throw 'Timed out waiting for the PilotLight window.' }
+
+    function Find-Control([string]$automationId) {
+        $control = $main.FindFirst([Windows.Automation.TreeScope]::Descendants,
+            [Windows.Automation.PropertyCondition]::new(
+                [Windows.Automation.AutomationElement]::AutomationIdProperty, $automationId))
+        if ($null -eq $control) { throw "PilotLight control $automationId was not found." }
+        $control
+    }
+
+    # The multi-line input does not expose a UI Automation value pattern, so drive the
+    # controls with the same window messages Windows uses.
+    $inputHandle = [IntPtr]$(Find-Control '1005').Current.NativeWindowHandle
+    $sendHandle = [IntPtr]$(Find-Control '1006').Current.NativeWindowHandle
+    if ([SmokeWin32]::SendMessage($inputHandle, 0x000C, [IntPtr]::Zero, 'Smoke request') -eq [IntPtr]::Zero) {
+        throw 'Could not enter the smoke-test message.'
+    }
+    # Post the Send click (WM_COMMAND, BN_CLICKED) so the test keeps running while PilotLight waits for the reply.
+    if (![SmokeWin32]::PostMessage([IntPtr]$main.Current.NativeWindowHandle, 0x0111, [IntPtr]1006, $sendHandle)) {
+        throw 'Could not press Send.'
+    }
+
+    if (!$pending.AsyncWaitHandle.WaitOne(20000)) {
+        throw 'PilotLight did not send a request to the local http:// endpoint.'
+    }
+    $request = $server.EndInvoke($pending) | Select-Object -Last 1
+    if ($request -notmatch '^POST /v1/chat/completions HTTP/1\.1' -or
+        $request -notmatch '(?im)^Authorization: Bearer smoke-test-key\r?$' -or
+        $request -notmatch 'Smoke request') {
+        throw "The local endpoint received an unexpected request:`n$request"
+    }
+
+    # Saved history starts with PilotLight's built-in system message.
+    $saved = $null
+    for ($i = 0; $i -lt 100; ++$i) {
+        if (Test-Path -LiteralPath $historyPath) {
+            # Windows PowerShell returns a JSON array as one object; piping the variable enumerates it.
+            $parsed = Get-Content -LiteralPath $historyPath -Raw | ConvertFrom-Json
+            $saved = @($parsed | ForEach-Object { $_ })
+            if ($saved.Count -ge 3) { break }
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    if ($null -eq $saved -or $saved.Count -ne 3 -or
+        $saved[1].role -ne 'user' -or $saved[1].content -ne 'Smoke request' -or
+        $saved[2].role -ne 'assistant' -or $saved[2].content -ne $reply) {
+        $actual = if ($null -eq $saved) { '(no saved history)' } else { $saved | ConvertTo-Json -Compress -Depth 4 }
+        throw "PilotLight did not show and save the reply from the local endpoint. Saved history: $actual"
+    }
+
+    $main.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
+    if (!$process.WaitForExit(10000)) { throw 'PilotLight did not close normally.' }
+    Write-Output 'PilotLight sent a request to a local http:// endpoint and saved its reply.'
+} finally {
+    if (!$process.HasExited) { Stop-Process -Id $process.Id }
+    $process.Dispose()
+    $listener.Stop()
+    $server.Dispose()
+    Remove-Item -LiteralPath $dataPath -Recurse -Force -ErrorAction SilentlyContinue
+}

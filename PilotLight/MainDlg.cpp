@@ -3,6 +3,7 @@
 #include "Theme.h"
 #include "ChatEngine.h"
 #include "SettingsStore.h"
+#include "EndpointUrl.h"
 #include "FileUtils.h"
 #include "RichTextRenderer.h"
 #include <commctrl.h>
@@ -216,12 +217,6 @@ namespace {
     constexpr UINT ID_INPUT_PASTE = 0x5004;
     constexpr UINT ID_INPUT_DELETE = 0x5005;
     constexpr UINT ID_INPUT_SELECT_ALL = 0x5006;
-
-    bool HasHttpScheme(const CString& value)
-    {
-        return value.Left(7).CompareNoCase(L"http://") == 0 ||
-               value.Left(8).CompareNoCase(L"https://") == 0;
-    }
 }
 
 // Pre-translate message for tooltips + clipboard shortcuts in chat input
@@ -1167,8 +1162,10 @@ bool CMainDlg::SaveSettingsFromUI()
     m_settingsEndpoint.GetWindowText(endpoint);
     endpoint.Trim();
 
-    if (!endpoint.IsEmpty() && !HasHttpScheme(endpoint)) {
-        AfxMessageBox(L"Endpoint must start with http:// or https://", MB_ICONWARNING | MB_OK);
+    EndpointUrl::Parts endpointParts;
+    std::wstring endpointError;
+    if (!endpoint.IsEmpty() && !EndpointUrl::Parse(endpoint.GetString(), endpointParts, endpointError)) {
+        AfxMessageBox(endpointError.c_str(), MB_ICONWARNING | MB_OK);
         m_settingsEndpoint.SetFocus();
         m_settingsEndpoint.SetSel(0, -1);
         return false;

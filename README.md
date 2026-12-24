@@ -39,7 +39,7 @@ PilotLight is designed to be compatible with the OpenAI Chat Completions API and
 ### Configuration and secrets
 
 Use the in-app **Settings** panel (gear icon) to configure:
-- **OpenAI Endpoint** (defaults to `https://api.openai.com/v1/chat/completions`)
+- **OpenAI Endpoint** (defaults to `https://api.openai.com/v1/chat/completions`; use `https://`, or `http://` only for a server on this computer such as `http://localhost:11434/v1/chat/completions`)
 - **OpenAI API Key**
 - **Stub/sample-data mode**
 

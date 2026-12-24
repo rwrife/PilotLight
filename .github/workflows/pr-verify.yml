@@ -46,3 +46,11 @@ jobs:
             Where-Object { $_.Directory.Name -eq 'Release' })
           if ($app.Count -ne 1) { throw 'Expected exactly one Release build of PilotLight.' }
           .\tests\ChatHistorySmoke.ps1 -Executable $app[0].FullName
+      - name: Smoke test sending a message to a local http endpoint
+        timeout-minutes: 2
+        shell: powershell
+        run: |
+          $app = @(Get-ChildItem PilotLight -Recurse -Filter PilotLight.exe |
+            Where-Object { $_.Directory.Name -eq 'Release' })
+          if ($app.Count -ne 1) { throw 'Expected exactly one Release build of PilotLight.' }
+          .\tests\ProviderRequestSmoke.ps1 -Executable $app[0].FullName
