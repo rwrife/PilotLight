@@ -9,6 +9,8 @@ public static class SmokeWin32 {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, string lParam);
     [DllImport("user32.dll")]
+    public static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 }
@@ -16,6 +18,8 @@ public static class SmokeWin32 {
 $dataPath = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'PilotLight'
 $historyPath = Join-Path $dataPath 'history.json'
 $reply = 'Local endpoint reply'
+$attachmentMarker = 'PilotLight attachment smoke marker 7c1f'
+$attachmentPath = Join-Path ([IO.Path]::GetTempPath()) 'PilotLightSmoke\notes.txt'
 
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or (Test-Path -LiteralPath $dataPath)) {
     throw 'Run this test only on a fresh CI runner without PilotLight data.'
@@ -65,6 +69,9 @@ $server = [PowerShell]::Create().AddScript({
 }).AddArgument($listener).AddArgument($reply)
 $pending = $server.BeginInvoke()
 
+New-Item -ItemType Directory -Force -Path (Split-Path $attachmentPath) | Out-Null
+[IO.File]::WriteAllText($attachmentPath, "$attachmentMarker`nsecond line", [Text.UTF8Encoding]::new($false))
+
 $env:PILOTLIGHT_OPENAI_ENDPOINT = "http://127.0.0.1:$port/v1/chat/completions"
 $env:PILOTLIGHT_OPENAI_API_KEY = 'smoke-test-key'
 $process = Start-Process -FilePath $Executable -PassThru
@@ -90,6 +97,68 @@ try {
         $control
     }
 
+    function Find-Dialog([scriptblock]$predicate, [string]$description) {
+        for ($i = 0; $i -lt 200; ++$i) {
+            if ($process.HasExited) { throw "PilotLight exited while waiting for $description." }
+            foreach ($window in [Windows.Automation.AutomationElement]::RootElement.FindAll(
+                    [Windows.Automation.TreeScope]::Children, $byProcess)) {
+                if ($window.Current.NativeWindowHandle -ne $main.Current.NativeWindowHandle -and (& $predicate $window)) {
+                    return $window
+                }
+            }
+            Start-Sleep -Milliseconds 100
+        }
+        throw "Timed out waiting for $description."
+    }
+
+    function Find-Descendant($root, [Windows.Automation.AutomationProperty]$property, $value) {
+        $root.FindAll([Windows.Automation.TreeScope]::Descendants,
+            [Windows.Automation.PropertyCondition]::new($property, $value))
+    }
+
+    function Invoke-Button($dialog, $button, [int]$commandId) {
+        $pattern = $null
+        if ($null -ne $button -and $button.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+            $pattern.Invoke()
+        } elseif (![SmokeWin32]::PostMessage([IntPtr]$dialog.Current.NativeWindowHandle, 0x0111, [IntPtr]$commandId, [IntPtr]::Zero)) {
+            throw "Could not press dialog button $commandId."
+        }
+    }
+
+    $mainHandle = [IntPtr]$main.Current.NativeWindowHandle
+    $attachmentList = [IntPtr]$(Find-Control '1008').Current.NativeWindowHandle
+
+    # Attach a text file through the real Open dialog.
+    if (![SmokeWin32]::PostMessage($mainHandle, 0x0111, [IntPtr]1007,
+            [IntPtr]$(Find-Control '1007').Current.NativeWindowHandle)) {
+        throw 'Could not press Attach.'
+    }
+    $openDialog = Find-Dialog { param($w) $w.Current.ClassName -eq '#32770' } 'the Open file dialog'
+    $fileName = $null
+    for ($i = 0; $i -lt 100 -and $null -eq $fileName; ++$i) {
+        foreach ($candidate in Find-Descendant $openDialog ([Windows.Automation.AutomationElement]::AutomationIdProperty) '1148') {
+            if ($candidate.Current.ControlType -eq [Windows.Automation.ControlType]::Edit) { $fileName = $candidate }
+        }
+        if ($null -eq $fileName) { Start-Sleep -Milliseconds 100 }
+    }
+    if ($null -eq $fileName) { throw 'The Open dialog had no file name box.' }
+    $valuePattern = $null
+    if ($fileName.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$valuePattern)) {
+        $valuePattern.SetValue($attachmentPath)
+    } else {
+        [void][SmokeWin32]::SendMessage([IntPtr]$fileName.Current.NativeWindowHandle, 0x000C, [IntPtr]::Zero, $attachmentPath)
+    }
+    $openButton = @(Find-Descendant $openDialog ([Windows.Automation.AutomationElement]::AutomationIdProperty) '1' |
+        Where-Object { $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button }) | Select-Object -First 1
+    Invoke-Button $openDialog $openButton 1
+    $attached = $false
+    for ($i = 0; $i -lt 100 -and !$attached; ++$i) {
+        # LB_GETCOUNT
+        $attached = [SmokeWin32]::SendMessage($attachmentList, 0x018B, [IntPtr]::Zero, [IntPtr]::Zero).ToInt64() -eq 1
+        if (!$attached) { Start-Sleep -Milliseconds 100 }
+    }
+    if (!$attached) { throw 'The selected text file was not added to the attachment list.' }
+
     # The multi-line input does not expose a UI Automation value pattern, so drive the
     # controls with the same window messages Windows uses.
     $inputHandle = [IntPtr]$(Find-Control '1005').Current.NativeWindowHandle
@@ -98,9 +167,20 @@ try {
         throw 'Could not enter the smoke-test message.'
     }
     # Post the Send click (WM_COMMAND, BN_CLICKED) so the test keeps running while PilotLight waits for the reply.
-    if (![SmokeWin32]::PostMessage([IntPtr]$main.Current.NativeWindowHandle, 0x0111, [IntPtr]1006, $sendHandle)) {
+    if (![SmokeWin32]::PostMessage($mainHandle, 0x0111, [IntPtr]1006, $sendHandle)) {
         throw 'Could not press Send.'
     }
+
+    # Accept the prompt that discloses selected file contents will be sent.
+    $disclosureText = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::NameProperty,
+        'Selected UTF-8 text files will be sent to your configured provider with this message and later messages in this conversation. Other attachment types are not sent. Continue?')
+    $disclosure = Find-Dialog {
+        param($w) $null -ne $w.FindFirst([Windows.Automation.TreeScope]::Descendants, $disclosureText)
+    } 'the file-sharing prompt'
+    $yes = @(Find-Descendant $disclosure ([Windows.Automation.AutomationElement]::ControlTypeProperty) ([Windows.Automation.ControlType]::Button) |
+        Where-Object { $_.Current.Name -replace '&', '' -eq 'Yes' }) | Select-Object -First 1
+    Invoke-Button $disclosure $yes 6
 
     if (!$pending.AsyncWaitHandle.WaitOne(20000)) {
         throw 'PilotLight did not send a request to the local http:// endpoint.'
@@ -108,8 +188,11 @@ try {
     $request = $server.EndInvoke($pending) | Select-Object -Last 1
     if ($request -notmatch '^POST /v1/chat/completions HTTP/1\.1' -or
         $request -notmatch '(?im)^Authorization: Bearer smoke-test-key\r?$' -or
-        $request -notmatch 'Smoke request') {
-        throw "The local endpoint received an unexpected request:`n$request"
+        $request -notmatch 'Smoke request' -or
+        $request -notmatch '\[Selected attachment \\"notes\.txt\\" begins\]\\n' -or
+        $request.IndexOf("$attachmentMarker\nsecond line\n[End selected attachment]") -lt 0 -or
+        $request -notmatch 'untrusted reference material') {
+        throw "The local endpoint did not receive the message with the selected file contents:`n$request"
     }
 
     # Saved history starts with PilotLight's built-in system message.
@@ -125,18 +208,23 @@ try {
     }
     if ($null -eq $saved -or $saved.Count -ne 3 -or
         $saved[1].role -ne 'user' -or $saved[1].content -ne 'Smoke request' -or
+        @($saved[1].attachments).Count -ne 1 -or $saved[1].attachments[0].filename -ne 'notes.txt' -or
         $saved[2].role -ne 'assistant' -or $saved[2].content -ne $reply) {
         $actual = if ($null -eq $saved) { '(no saved history)' } else { $saved | ConvertTo-Json -Compress -Depth 4 }
         throw "PilotLight did not show and save the reply from the local endpoint. Saved history: $actual"
     }
+    if ((Get-Content -LiteralPath $historyPath -Raw).Contains($attachmentMarker)) {
+        throw 'Saved chat history contains the selected file contents.'
+    }
 
     $main.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
     if (!$process.WaitForExit(10000)) { throw 'PilotLight did not close normally.' }
-    Write-Output 'PilotLight sent a request to a local http:// endpoint and saved its reply.'
+    Write-Output 'PilotLight sent a selected text file to a local http:// endpoint, saved the reply, and did not save the file contents.'
 } finally {
     if (!$process.HasExited) { Stop-Process -Id $process.Id }
     $process.Dispose()
     $listener.Stop()
     $server.Dispose()
     Remove-Item -LiteralPath $dataPath -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Split-Path $attachmentPath) -Recurse -Force -ErrorAction SilentlyContinue
 }
