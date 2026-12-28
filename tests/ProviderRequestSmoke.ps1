@@ -10,6 +10,35 @@ public static class SmokeWin32 {
     public static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, string lParam);
     [DllImport("user32.dll")]
     public static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+    [DllImport("user32.dll")]
+    public static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+    [DllImport("user32.dll")]
+    public static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder name, int count);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int GetWindowText(IntPtr hWnd, System.Text.StringBuilder text, int count);
+
+    public static string DescribeWindows(uint processId) {
+        var lines = new System.Collections.Generic.List<string>();
+        EnumWindows((hWnd, lParam) => {
+            uint owner;
+            GetWindowThreadProcessId(hWnd, out owner);
+            if (owner == processId) {
+                var cls = new System.Text.StringBuilder(256);
+                var title = new System.Text.StringBuilder(256);
+                GetClassName(hWnd, cls, cls.Capacity);
+                GetWindowText(hWnd, title, title.Capacity);
+                lines.Add(string.Format("{0} visible={1} class={2} title={3}", hWnd, IsWindowVisible(hWnd), cls, title));
+            }
+            return true;
+        }, IntPtr.Zero);
+        return string.Join("\n", lines);
+    }
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
@@ -98,7 +127,8 @@ try {
     }
 
     function Find-Dialog([scriptblock]$predicate, [string]$description) {
-        for ($i = 0; $i -lt 200; ++$i) {
+        # The first file dialog on a fresh runner can take a while to initialize the shell.
+        for ($i = 0; $i -lt 600; ++$i) {
             if ($process.HasExited) { throw "PilotLight exited while waiting for $description." }
             foreach ($window in [Windows.Automation.AutomationElement]::RootElement.FindAll(
                     [Windows.Automation.TreeScope]::Children, $byProcess)) {
@@ -108,7 +138,7 @@ try {
             }
             Start-Sleep -Milliseconds 100
         }
-        throw "Timed out waiting for $description."
+        throw "Timed out waiting for $description. PilotLight windows:`n$([SmokeWin32]::DescribeWindows([uint32]$process.Id))"
     }
 
     function Find-Descendant($root, [Windows.Automation.AutomationProperty]$property, $value) {
