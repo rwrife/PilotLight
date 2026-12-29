@@ -23,6 +23,17 @@ public static class SmokeWin32 {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern int GetWindowText(IntPtr hWnd, System.Text.StringBuilder text, int count);
 
+    public static IntPtr[] VisibleWindows(uint processId) {
+        var handles = new System.Collections.Generic.List<IntPtr>();
+        EnumWindows((hWnd, lParam) => {
+            uint owner;
+            GetWindowThreadProcessId(hWnd, out owner);
+            if (owner == processId && IsWindowVisible(hWnd)) handles.Add(hWnd);
+            return true;
+        }, IntPtr.Zero);
+        return handles.ToArray();
+    }
+
     public static string DescribeWindows(uint processId) {
         var lines = new System.Collections.Generic.List<string>();
         EnumWindows((hWnd, lParam) => {
@@ -130,11 +141,13 @@ try {
         # The first file dialog on a fresh runner can take a while to initialize the shell.
         for ($i = 0; $i -lt 600; ++$i) {
             if ($process.HasExited) { throw "PilotLight exited while waiting for $description." }
-            foreach ($window in [Windows.Automation.AutomationElement]::RootElement.FindAll(
-                    [Windows.Automation.TreeScope]::Children, $byProcess)) {
-                if ($window.Current.NativeWindowHandle -ne $main.Current.NativeWindowHandle -and (& $predicate $window)) {
-                    return $window
-                }
+            # Dialogs owned by the main window are not always children of the UI Automation root,
+            # so enumerate the process's visible top-level windows directly.
+            foreach ($handle in [SmokeWin32]::VisibleWindows([uint32]$process.Id)) {
+                if ($handle.ToInt64() -eq $main.Current.NativeWindowHandle) { continue }
+                $window = $null
+                try { $window = [Windows.Automation.AutomationElement]::FromHandle($handle) } catch { continue }
+                if ($null -ne $window -and (& $predicate $window)) { return $window }
             }
             Start-Sleep -Milliseconds 100
         }
