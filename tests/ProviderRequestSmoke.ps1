@@ -53,6 +53,25 @@ public static class SmokeWin32 {
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")]
+    public static extern bool EnumChildWindows(IntPtr parent, EnumWindowsProc callback, IntPtr lParam);
+    [DllImport("user32.dll")]
+    public static extern int GetDlgCtrlID(IntPtr hWnd);
+
+    // Prefers an Edit control with the given ID; falls back to any descendant with that ID.
+    public static IntPtr FindChildById(IntPtr parent, int id) {
+        IntPtr edit = IntPtr.Zero, any = IntPtr.Zero;
+        EnumChildWindows(parent, (hWnd, lParam) => {
+            if (GetDlgCtrlID(hWnd) == id) {
+                var name = new System.Text.StringBuilder(256);
+                GetClassName(hWnd, name, name.Capacity);
+                if (name.ToString() == "Edit") { edit = hWnd; return false; }
+                if (any == IntPtr.Zero) any = hWnd;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return edit != IntPtr.Zero ? edit : any;
+    }
 }
 "@
 $dataPath = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'PilotLight'
@@ -177,23 +196,22 @@ try {
         throw 'Could not press Attach.'
     }
     $openDialog = Find-Dialog { param($w) $w.Current.ClassName -eq '#32770' } 'the Open file dialog'
-    $fileName = $null
-    for ($i = 0; $i -lt 100 -and $null -eq $fileName; ++$i) {
-        foreach ($candidate in Find-Descendant $openDialog ([Windows.Automation.AutomationElement]::AutomationIdProperty) '1148') {
-            if ($candidate.Current.ControlType -eq [Windows.Automation.ControlType]::Edit) { $fileName = $candidate }
-        }
-        if ($null -eq $fileName) { Start-Sleep -Milliseconds 100 }
+    # UI Automation does not reliably expose the Open dialog's controls on hosted runners,
+    # so use the common dialog's file name control (ID 1148) and IDOK directly.
+    $openHandle = [IntPtr]$openDialog.Current.NativeWindowHandle
+    $fileName = [IntPtr]::Zero
+    for ($i = 0; $i -lt 200 -and $fileName -eq [IntPtr]::Zero; ++$i) {
+        $fileName = [SmokeWin32]::FindChildById($openHandle, 1148)
+        if ($fileName -eq [IntPtr]::Zero) { Start-Sleep -Milliseconds 100 }
     }
-    if ($null -eq $fileName) { throw 'The Open dialog had no file name box.' }
-    $valuePattern = $null
-    if ($fileName.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$valuePattern)) {
-        $valuePattern.SetValue($attachmentPath)
-    } else {
-        [void][SmokeWin32]::SendMessage([IntPtr]$fileName.Current.NativeWindowHandle, 0x000C, [IntPtr]::Zero, $attachmentPath)
+    if ($fileName -eq [IntPtr]::Zero) { throw 'The Open dialog had no file name box.' }
+    if ([SmokeWin32]::SendMessage($fileName, 0x000C, [IntPtr]::Zero, $attachmentPath) -eq [IntPtr]::Zero) {
+        throw 'Could not enter the attachment path.'
     }
-    $openButton = @(Find-Descendant $openDialog ([Windows.Automation.AutomationElement]::AutomationIdProperty) '1' |
-        Where-Object { $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button }) | Select-Object -First 1
-    Invoke-Button $openDialog $openButton 1
+    # WM_COMMAND IDOK
+    if (![SmokeWin32]::PostMessage($openHandle, 0x0111, [IntPtr]1, [IntPtr]::Zero)) {
+        throw 'Could not press Open.'
+    }
     $attached = $false
     for ($i = 0; $i -lt 100 -and !$attached; ++$i) {
         # LB_GETCOUNT
